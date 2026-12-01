@@ -394,7 +394,8 @@ const Backend = (() => {
       const v = Number(r.amount) || 0;
       if (r.type === 'entrada') x.entradas += v; else if (isPaid(r)) x.saidas += v; else x.apagar += v;
     }
-    return Object.values(hist).sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
+    const cur = today().slice(0, 7); // parcelas futuras não entram no "mês a mês"
+    return Object.values(hist).filter(x => x.month <= cur).sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
   }
   route('POST', '/api/finance', async ({ body }) => { need('financeiro', 'edit'); const r = await run(sb.from('finance').insert(financeValues(body)).select('id').single()); return { id: r.id }; });
   route('PUT', '/api/finance/:id', async ({ params, body }) => {
@@ -411,17 +412,71 @@ const Backend = (() => {
   route('GET', '/api/expenses', async ({ query }) => {
     need('financeiro', 'view', 'Sem permissão para ver os gastos.');
     const month = isMonth(query.month) ? query.month : today().slice(0, 7);
-    const [rows, ins, cats, history] = await Promise.all([
+    const [rows, ins, cats, history, parts] = await Promise.all([
       run(sb.from('finance').select('*').eq('type', 'saida').gte('date', `${month}-01`).lte('date', `${month}-31`).order('date').order('id')),
       run(sb.from('finance').select('amount').eq('type', 'entrada').gte('date', `${month}-01`).lte('date', `${month}-31`)),
       run(sb.from('finance').select('category').eq('type', 'saida').neq('category', '')),
       financeHistory(),
+      run(sb.from('finance').select('id, date, amount, paid, description, category, installment_group, installment_no, installment_total').eq('type', 'saida').neq('installment_group', '').order('date')),
     ]);
+    // resumo de cada compra parcelada: quantas pagas, quanto falta, próxima parcela
+    const groups = {};
+    for (const p of parts) {
+      if (!p.installment_group) continue;
+      const g = groups[p.installment_group] ||= { group: p.installment_group, description: p.description.replace(/\s*\(\d+\/\d+\)$/, ''), category: p.category, total: p.installment_total, launched: 0, paid: 0, paidAmount: 0, openAmount: 0, next: null, last: '' };
+      g.launched++; g.last = p.date > g.last ? p.date : g.last;
+      if (isPaid(p)) { g.paid++; g.paidAmount += Number(p.amount); }
+      else { g.openAmount += Number(p.amount); if (!g.next || p.date < g.next.date) g.next = { date: p.date, no: p.installment_no, amount: Number(p.amount) }; }
+      g.firstNo = Math.min(g.firstNo || 999, p.installment_no); g.maxNo = Math.max(g.maxNo || 0, p.installment_no);
+    }
+    for (const g of Object.values(groups)) {
+      g.done = g.paid + (g.firstNo - 1);                       // parcelas anteriores à primeira lançada já estavam pagas
+      g.canceled = !g.next && g.maxNo < g.total;               // parou antes da última: parcelas restantes canceladas
+    }
+    // mostra os parcelamentos em andamento e os que terminaram neste mês ou depois
+    const installments = Object.values(groups).filter(g => g.next || g.last.slice(0, 7) >= month).sort((a, b) => (!!b.next - !!a.next) || (a.next?.date || a.last).localeCompare(b.next?.date || b.last));
     return {
-      month, rows, history,
+      month, rows, history, installments,
       entradas: ins.reduce((s, r) => s + Number(r.amount), 0),
       categories: [...new Set(cats.map(c => c.category))].sort((a, b) => a.localeCompare(b)),
     };
+  });
+  // compra parcelada: cria uma conta para cada parcela, uma por mês
+  route('POST', '/api/expenses/installments', async ({ body }) => {
+    need('financeiro', 'edit');
+    if (!seesAll()) fail('Sem permissão.');
+    const total = int(body.total), start = Math.max(1, int(body.start_no) || 1);
+    if (total < 2 || total > 72) fail('Informe o número de parcelas (de 2 a 72).');
+    if (start > total) fail('A parcela inicial não pode ser maior que o total de parcelas.');
+    if (!isDate(body.first_date)) fail('Informe o vencimento da primeira parcela lançada.');
+    const desc = str(body.description, 400); if (!desc) fail('Informe a descrição.');
+    const value = num(body.amount); if (value <= 0) fail('Informe o valor.');
+    // valor digitado pode ser o de cada parcela ou o total da compra
+    const cents = Math.round(value * 100), per = body.amount_mode === 'total' ? Math.floor(cents / total) : cents;
+    const group = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const [y, m, d] = body.first_date.split('-').map(Number);
+    const rows = [];
+    for (let no = start, i = 0; no <= total; no++, i++) {
+      const dt = new Date(y, m - 1 + i, 1), mm = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const amt = body.amount_mode === 'total' && no === total ? cents - per * (total - 1) : per; // última parcela leva os centavos que sobram
+      rows.push({
+        date: `${mm}-${String(Math.min(d, lastDay(mm))).padStart(2, '0')}`, type: 'saida', client_id: null,
+        contact: str(body.contact, 200), method: str(body.method, 100), amount: amt / 100,
+        description: `${desc} (${no}/${total})`, category: str(body.category, 80),
+        paid: i === 0 && body.first_paid === true, recurring: false,
+        installment_group: group, installment_no: no, installment_total: total,
+      });
+    }
+    await run(sb.from('finance').insert(rows));
+    return { created: rows.length, group };
+  });
+  // cancela as parcelas que ainda não foram pagas (ex.: quitou antes ou desistiu)
+  route('DELETE', '/api/expenses/installments/:group', async ({ params }) => {
+    need('financeiro', 'edit');
+    const g = str(params.group, 100); if (!g) fail('Parcelamento não encontrado.');
+    const open = await run(sb.from('finance').select('id').eq('installment_group', g).eq('paid', false));
+    if (open.length) await run(sb.from('finance').delete().eq('installment_group', g).eq('paid', false));
+    return { removed: open.length };
   });
   route('POST', '/api/expenses/:id/pay', async ({ params, body }) => {
     need('financeiro', 'edit');

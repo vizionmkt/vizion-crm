@@ -83,6 +83,13 @@ textarea { min-height: 80px; resize: vertical; }
 .cat-bar { height: 8px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
 .cat-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 tr.hl td { background: var(--accent-soft); }
+[hidden] { display: none !important; }
+.inst-row { padding: 10px 0; }
+.inst-info { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.inst-info a { margin-left: auto; color: var(--bad); cursor: pointer; }
+.kind-box { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.inst-box { gap: 12px 14px; padding: 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-2); }
+.note { background: var(--accent-soft); border-radius: 9px; padding: 10px 12px; font-size: 13px; }
 .nowrap { white-space: nowrap; }
 
 /* Tables */

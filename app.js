@@ -742,7 +742,7 @@ const expStatus = r => r.paid !== false ? ['ok', 'Pago'] : r.date < todayStr() ?
 async function viewExpenses(view, month) {
   month = month || view.dataset.xmonth || thisMonth();
   view.dataset.xmonth = month;
-  const { rows, history, entradas, categories } = await api('GET', `/api/expenses?month=${month}`);
+  const { rows, history, entradas, categories, installments = [] } = await api('GET', `/api/expenses?month=${month}`);
   const edit = can('financeiro', 'edit');
   const paid = rows.filter(r => r.paid !== false), open = rows.filter(r => r.paid === false);
   const gasto = paid.reduce((s, r) => s + r.amount, 0), apagar = open.reduce((s, r) => s + r.amount, 0);
@@ -768,9 +768,16 @@ async function viewExpenses(view, month) {
         ${history.slice().reverse().map(x => `<tr${x.month === month ? ' class="hl"' : ''}><td>${monthLabel(x.month)}</td><td class="r num up">${brl(x.entradas)}</td><td class="r num down">${brl(x.saidas)}</td>
           <td class="r num ${x.entradas - x.saidas >= 0 ? 'up' : 'down'}"><b>${brl(x.entradas - x.saidas)}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Sem histórico.</div>'}</div>
     </div>
+    ${installments.length ? `<div class="card" style="margin-bottom:18px"><div class="card-head"><h2>Compras parceladas</h2><span class="muted small">${installments.filter(g => g.next).length} em andamento</span></div>
+      ${installments.map(g => { const done = g.done; const pctDone = Math.round(done / g.total * 100); return `<div class="cat-row inst-row">
+        <div class="cat-top"><span><b>${h(g.description)}</b>${g.category ? ` <span class="muted small">· ${h(g.category)}</span>` : ''}</span>
+          <span class="num">${g.next ? `<span class="badge warn">próxima: ${g.next.no}/${g.total} em ${fmtDate(g.next.date)}</span>` : g.canceled ? '<span class="badge neutral">restantes canceladas</span>' : '<span class="badge ok">quitado</span>'}</span></div>
+        <div class="cat-bar"><i style="width:${Math.max(2, pctDone)}%;background:var(--ok)"></i></div>
+        <div class="small muted inst-info"><span><b>${done} de ${g.total}</b> parcelas pagas</span>${g.openAmount ? `<span>falta <b>${brl(g.openAmount)}</b></span>` : ''}${g.next ? `<span>parcela de ${brl(g.next.amount)}</span>` : ''}
+          ${edit && g.next ? `<a data-cancel-inst="${h(g.group)}" data-name="${h(g.description)}" data-n="${g.launched - g.paid}">cancelar parcelas restantes</a>` : ''}</div></div>`; }).join('')}</div>` : ''}
     <div class="card"><div class="card-head"><h2>Contas do mês</h2></div><div class="table-wrap"><table><thead><tr><th>Data / vencimento</th><th>Descrição</th><th>Categoria</th><th>Pago com</th><th>Situação</th><th class="r">Valor</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>
       ${rows.length ? rows.map(r => { const [cls, lbl] = expStatus(r); return `<tr><td>${fmtDate(r.date)}</td>
-        <td>${h(r.description || r.contact || '—')}${r.recurring ? ' <span class="badge accent" title="Conta fixa: repete todo mês">fixa</span>' : ''}${r.contact && r.description ? `<div class="small muted">${h(r.contact)}</div>` : ''}</td>
+        <td>${h(r.description || r.contact || '—')}${r.recurring ? ' <span class="badge accent" title="Conta fixa: repete todo mês">fixa</span>' : ''}${r.installment_total ? ` <span class="badge accent" title="Compra parcelada">parcela ${r.installment_no}/${r.installment_total}</span>` : ''}${r.contact && r.description ? `<div class="small muted">${h(r.contact)}</div>` : ''}</td>
         <td class="small">${h(r.category || '—')}</td><td class="small">${h(r.method || '—')}</td><td><span class="badge ${cls}">${lbl}</span></td>
         <td class="r num down"><b>${brl(r.amount)}</b></td>
         ${edit ? `<td class="r nowrap">${r.paid === false ? `<button class="btn sm" data-pay="${r.id}">Paguei</button> ` : ''}<button class="btn ghost sm" data-edit="${r.id}">Editar</button></td>` : ''}</tr>`; }).join('')
@@ -786,6 +793,10 @@ async function viewExpenses(view, month) {
   });
   $$('[data-edit]', view).forEach(b => b.onclick = () => editExpense(rows.find(r => r.id == b.dataset.edit), cats, reload));
   $$('[data-pay]', view).forEach(b => b.onclick = () => payExpense(rows.find(r => r.id == b.dataset.pay), reload));
+  $$('[data-cancel-inst]', view).forEach(a => a.onclick = async () => {
+    if (!await confirmBox(`Cancelar as ${a.dataset.n} parcela(s) ainda não paga(s) de "${a.dataset.name}"? As já pagas continuam lançadas.`, 'Cancelar parcelas')) return;
+    try { const r = await api('DELETE', `/api/expenses/installments/${encodeURIComponent(a.dataset.cancelInst)}`); toast(`${r.removed} parcela(s) cancelada(s).`); reload(); } catch (e) { fail(e); }
+  });
 }
 function payExpense(r, reload) {
   const { el, close } = modal('Marcar como paga', `<form><p class="muted" style="margin-top:0">${h(r.description || r.category)} — <b>${brl(r.amount)}</b></p><div class="grid g2">
@@ -805,7 +816,17 @@ function editExpense(f, cats, reload) {
     <div class="field"><label>Pago com</label><input name="method" list="methods" value="${h(f.method)}" placeholder="Pix, cartão, boleto…"></div>
     <div class="field span2"><label class="radio"><input type="radio" name="st" value="pago" ${f.paid !== false ? 'checked' : ''}> Já paguei</label>
       <label class="radio"><input type="radio" name="st" value="apagar" ${f.paid === false ? 'checked' : ''}> Ainda vou pagar (conta a pagar)</label></div>
-    <div class="field span2"><label class="radio"><input type="checkbox" name="recurring" ${f.recurring ? 'checked' : ''}> Conta fixa — repete todo mês (ex.: aluguel, internet, assinaturas)</label></div>
+    ${f.installment_total ? `<div class="field span2"><div class="note">Parcela <b>${f.installment_no} de ${f.installment_total}</b> de uma compra parcelada. Para cancelar as parcelas que faltam, use "cancelar parcelas restantes" no quadro Compras parceladas.</div></div>`
+    : `<div class="field span2 kind-box"><label class="radio"><input type="radio" name="kind" value="avulsa" checked> Conta normal</label>
+      <label class="radio"><input type="radio" name="kind" value="fixa" ${f.recurring ? 'checked' : ''}> Conta fixa (repete todo mês)</label>
+      ${f.id ? '' : '<label class="radio"><input type="radio" name="kind" value="parcelada"> Compra parcelada</label>'}</div>
+    <div class="span2 grid g2 inst-box" hidden>
+      ${field('total', 'Número de parcelas', '', 'number', 'min="2" max="72" step="1" placeholder="Ex.: 10"')}
+      <div class="field"><label>O valor digitado acima é</label><select name="amount_mode"><option value="parcela">o valor de cada parcela</option><option value="total">o valor total da compra</option></select></div>
+      ${field('start_no', 'Começar a lançar da parcela nº', '1', 'number', 'min="1" step="1"')}
+      <div class="field"><label>&nbsp;</label><div class="small muted inst-preview"></div></div>
+      <div class="field span2 small muted">Se a compra já estava em andamento (ex.: está na 4ª de 10), coloque 4 acima: as anteriores contam como já pagas. A data acima é o vencimento da primeira parcela lançada; as outras vencem no mesmo dia nos meses seguintes.</div>
+    </div>`}
     </div><datalist id="exp-cats">${cats.map(c => `<option>${h(c)}</option>`).join('')}</datalist>${methodsDatalist()}
     <div class="modal-foot">${f.id ? '<button type="button" class="btn ghost" id="x-del" style="margin-right:auto;color:var(--bad)">Excluir</button>' : ''}
     <button type="button" class="btn secondary" data-close>Cancelar</button><button class="btn" type="submit">Salvar</button></div></form>`);
@@ -815,9 +836,31 @@ function editExpense(f, cats, reload) {
   $('#x-del', el)?.addEventListener('click', async () => {
     if (await confirmBox('Excluir este gasto?')) { await api('DELETE', `/api/finance/${f.id}`).catch(fail); close(); reload(); }
   });
-  onSubmit($('form', el), async d => {
+  // compra parcelada: mostra os campos extras e uma prévia das parcelas
+  const instBox = $('.inst-box', el), form = $('form', el);
+  const preview = () => {
+    if (!instBox || instBox.hidden) return;
+    const n = parseInt(form.total.value) || 0, v = Number(String(form.amount.value).replace(',', '.')) || 0, s = Math.max(1, parseInt(form.start_no.value) || 1);
+    const per = form.amount_mode.value === 'total' && n ? v / n : v;
+    $('.inst-preview', el).innerHTML = n >= 2 && v ? `${n - s + 1} parcela(s) de <b>${brl(per)}</b> serão lançadas (da ${s}/${n} à ${n}/${n})${form.amount_mode.value === 'parcela' ? ` · total ${brl(per * n)}` : ''}` : '';
+  };
+  $$('[name=kind]', el).forEach(r => r.onchange = () => {
+    const parc = $('[name=kind]:checked', el).value === 'parcelada';
+    if (instBox) { instBox.hidden = !parc; form.total.required = parc; }
+    dateLbl.textContent = parc ? 'Vencimento da 1ª parcela lançada' : $('[name=st]:checked', el).value === 'apagar' ? 'Vencimento' : 'Data';
+    $$('[name=st]', el)[0].closest('.field').querySelector('label').lastChild.textContent = parc ? ' Já paguei a primeira parcela lançada' : ' Já paguei';
+    preview();
+  });
+  ['total', 'amount', 'amount_mode', 'start_no'].forEach(n => form[n]?.addEventListener('input', preview));
+  onSubmit(form, async d => {
+    if (d.kind === 'parcelada') {
+      const r = await api('POST', '/api/expenses/installments', { description: d.description, category: d.category, amount: d.amount, amount_mode: d.amount_mode,
+        total: d.total, start_no: d.start_no, first_date: d.date, contact: d.contact, method: d.method, first_paid: d.st !== 'apagar' });
+      close(); toast(`${r.created} parcela(s) lançada(s)!`); reload(); return;
+    }
     const body = { ...d, type: 'saida', paid: d.st !== 'apagar', client_id: f.client_id || '' };
-    delete body.st;
+    if ('kind' in d) body.recurring = d.kind === 'fixa';
+    ['st', 'kind', 'total', 'amount_mode', 'start_no'].forEach(k => delete body[k]);
     if (f.id) await api('PUT', `/api/finance/${f.id}`, body); else await api('POST', '/api/finance', body);
     close(); toast('Gasto salvo!'); reload();
   });
