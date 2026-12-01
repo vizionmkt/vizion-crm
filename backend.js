@@ -121,13 +121,22 @@ const Backend = (() => {
   }
 
   // ---------- financeiro ----------
-  function financeValues(b) {
+  function financeValues(b, old = {}) {
     if (!isDate(b.date)) fail('Informe a data.');
     if (num(b.amount) <= 0) fail('Informe um valor maior que zero.');
     const clientId = b.client_id ? Number(b.client_id) : null;
     if (!clientId && !seesAll()) fail('Selecione um cliente.');
-    return { date: b.date, type: b.type === 'saida' ? 'saida' : 'entrada', client_id: clientId, contact: str(b.contact, 200), method: str(b.method, 100), amount: num(b.amount), description: str(b.description, 500) };
+    const type = b.type === 'saida' ? 'saida' : 'entrada';
+    const pick = k => (k in b ? b[k] : old[k]);
+    return {
+      date: b.date, type, client_id: clientId, contact: str(b.contact, 200), method: str(b.method, 100), amount: num(b.amount), description: str(b.description, 500),
+      // campos dos gastos (só valem para saídas; quem abre pelo Financeiro mantém o que já estava)
+      category: type === 'saida' ? str(pick('category'), 80) : '',
+      paid: type === 'saida' ? pick('paid') !== false : true,
+      recurring: type === 'saida' ? !!pick('recurring') : false,
+    };
   }
+  const isPaid = r => r.paid !== false; // contas a pagar não contam como gasto até serem pagas
 
   // ---------- usuários ----------
   const cleanPerms = p => { const o = {}; for (const m of MODULES) o[m] = ['none', 'view', 'edit'].includes(p?.[m]) ? p[m] : 'none'; if (o.resultados === 'edit') o.resultados = 'view'; return o; };
@@ -373,22 +382,79 @@ const Backend = (() => {
     const month = isMonth(query.month) ? query.month : today().slice(0, 7);
     const rows = (await run(sb.from('finance').select('*, clients(name)').gte('date', `${month}-01`).lte('date', `${month}-31`).order('date', { ascending: false }).order('id', { ascending: false })))
       .map(r => ({ ...r, client_name: r.clients?.name || '' }));
-    const all = await run(sb.from('finance').select('date, type, amount'));
-    const hist = {};
-    for (const r of all) { const m = r.date.slice(0, 7); const x = hist[m] ||= { month: m, entradas: 0, saidas: 0 }; x[r.type === 'saida' ? 'saidas' : 'entradas'] += Number(r.amount) || 0; }
-    const history = Object.values(hist).sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
+    const history = await financeHistory();
     return { month, rows, history };
   });
+  // entradas x gastos pagos x a pagar por mês (últimos 12 meses com movimento)
+  async function financeHistory() {
+    const all = await run(sb.from('finance').select('date, type, amount, paid'));
+    const hist = {};
+    for (const r of all) {
+      const m = r.date.slice(0, 7); const x = hist[m] ||= { month: m, entradas: 0, saidas: 0, apagar: 0 };
+      const v = Number(r.amount) || 0;
+      if (r.type === 'entrada') x.entradas += v; else if (isPaid(r)) x.saidas += v; else x.apagar += v;
+    }
+    return Object.values(hist).sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
+  }
   route('POST', '/api/finance', async ({ body }) => { need('financeiro', 'edit'); const r = await run(sb.from('finance').insert(financeValues(body)).select('id').single()); return { id: r.id }; });
   route('PUT', '/api/finance/:id', async ({ params, body }) => {
     need('financeiro', 'edit');
-    const v = financeValues(body);
-    const old = await run(sb.from('finance').select('charge_id').eq('id', Number(params.id)).single());
+    const old = await run(sb.from('finance').select('*').eq('id', Number(params.id)).single());
+    const v = financeValues(body, old);
     await run(sb.from('finance').update(v).eq('id', Number(params.id)));
     if (old.charge_id) await sb.from('charges').update({ paid_at: v.date, amount: v.amount, method: v.method }).eq('id', old.charge_id);
     return { ok: true };
   });
   route('DELETE', '/api/finance/:id', async ({ params }) => { await rpc('delete_finance', { p_id: Number(params.id) }); return { ok: true }; });
+
+  // gastos (saídas do financeiro com categoria, pago / a pagar e conta fixa)
+  route('GET', '/api/expenses', async ({ query }) => {
+    need('financeiro', 'view', 'Sem permissão para ver os gastos.');
+    const month = isMonth(query.month) ? query.month : today().slice(0, 7);
+    const [rows, ins, cats, history] = await Promise.all([
+      run(sb.from('finance').select('*').eq('type', 'saida').gte('date', `${month}-01`).lte('date', `${month}-31`).order('date').order('id')),
+      run(sb.from('finance').select('amount').eq('type', 'entrada').gte('date', `${month}-01`).lte('date', `${month}-31`)),
+      run(sb.from('finance').select('category').eq('type', 'saida').neq('category', '')),
+      financeHistory(),
+    ]);
+    return {
+      month, rows, history,
+      entradas: ins.reduce((s, r) => s + Number(r.amount), 0),
+      categories: [...new Set(cats.map(c => c.category))].sort((a, b) => a.localeCompare(b)),
+    };
+  });
+  route('POST', '/api/expenses/:id/pay', async ({ params, body }) => {
+    need('financeiro', 'edit');
+    if (!isDate(body.date)) fail('Informe a data do pagamento.');
+    const upd = { paid: true, date: body.date };
+    if (str(body.method)) upd.method = str(body.method, 100);
+    await run(sb.from('finance').update(upd).eq('id', Number(params.id)).eq('type', 'saida'));
+    return { ok: true };
+  });
+  route('POST', '/api/expenses/:id/unpay', async ({ params }) => {
+    need('financeiro', 'edit');
+    await run(sb.from('finance').update({ paid: false }).eq('id', Number(params.id)).eq('type', 'saida'));
+    return { ok: true };
+  });
+  // copia as contas fixas do mês anterior para este mês, como "a pagar" (não duplica)
+  route('POST', '/api/expenses/copy-fixed', async ({ body }) => {
+    need('financeiro', 'edit');
+    if (!isMonth(body.month)) fail('Informe o mês.');
+    const m = body.month, pm = prevMonth(m);
+    const [prev, cur] = await Promise.all([
+      run(sb.from('finance').select('*').eq('type', 'saida').eq('recurring', true).gte('date', `${pm}-01`).lte('date', `${pm}-31`)),
+      run(sb.from('finance').select('description, category, contact').eq('type', 'saida').gte('date', `${m}-01`).lte('date', `${m}-31`)),
+    ]);
+    const key = r => `${r.description}|${r.category}|${r.contact}`.toLowerCase();
+    const have = new Set(cur.map(key));
+    const news = prev.filter(r => !have.has(key(r))).map(r => ({
+      date: `${m}-${String(Math.min(+r.date.slice(8, 10), lastDay(m))).padStart(2, '0')}`,
+      type: 'saida', client_id: r.client_id, contact: r.contact, method: r.method, amount: r.amount,
+      description: r.description, category: r.category, paid: false, recurring: true,
+    }));
+    if (news.length) await run(sb.from('finance').insert(news));
+    return { created: news.length };
+  });
 
   // leads
   route('GET', '/api/leads', async () => {
@@ -429,8 +495,8 @@ const Backend = (() => {
     const anyMod = MODULES.some(m => can(m));
     const tasks = [];
     if (anyMod) tasks.push(run(sb.from('clients').select('id', { count: 'exact', head: false }).eq('active', true)).then(r => { out.clients = r.length; }));
-    if (can('financeiro')) tasks.push(run(sb.from('finance').select('type, amount').gte('date', `${month}-01`).lte('date', `${month}-31`)).then(r => {
-      out.finance = { entradas: r.filter(x => x.type === 'entrada').reduce((s, x) => s + Number(x.amount), 0), saidas: r.filter(x => x.type === 'saida').reduce((s, x) => s + Number(x.amount), 0) };
+    if (can('financeiro')) tasks.push(run(sb.from('finance').select('type, amount, paid').gte('date', `${month}-01`).lte('date', `${month}-31`)).then(r => {
+      out.finance = { entradas: r.filter(x => x.type === 'entrada').reduce((s, x) => s + Number(x.amount), 0), saidas: r.filter(x => x.type === 'saida' && isPaid(x)).reduce((s, x) => s + Number(x.amount), 0) };
     }));
     if (can('cobrancas')) tasks.push((async () => {
       const s = await run(sb.from('settings').select('value').eq('key', 'remind_days').maybeSingle());

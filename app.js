@@ -46,6 +46,7 @@ const I = {
   money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>',
   cog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>',
+  receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/></svg>',
   lead: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>',
   menu: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>',
@@ -165,7 +166,7 @@ function navItems() {
   if (['clientes', 'metricas', 'acessos'].some(m => can(m))) items.push(['#/clientes', 'Clientes', I.clients]);
   if (can('resultados')) items.push(['#/resultados', 'Resultados', I.chart]);
   if (can('cobrancas')) items.push(['#/cobrancas', 'Cobranças', I.charge]);
-  if (can('financeiro')) items.push(['#/financeiro', 'Financeiro', I.money]);
+  if (can('financeiro')) items.push(['#/financeiro', 'Financeiro', I.money], ['#/gastos', 'Gastos', I.receipt]);
   if (isAdmin()) items.push(['#/usuarios', 'Usuários e acessos', I.users], ['#/configuracoes', 'Configurações', I.cog]);
   return items;
 }
@@ -199,7 +200,7 @@ function route() {
   const parts = hash.slice(2).split('/');
   const routes = {
     painel: viewDashboard, leads: viewLeads, resultados: viewResults, clientes: parts[1] ? () => viewClient(parts[1], parts[2]) : viewClients,
-    cobrancas: viewCharges, financeiro: viewFinance, usuarios: viewUsers, configuracoes: viewSettings,
+    cobrancas: viewCharges, financeiro: viewFinance, gastos: viewExpenses, usuarios: viewUsers, configuracoes: viewSettings,
   };
   (routes[parts[0]] || viewDashboard)(view).catch(e => { view.innerHTML = `<div class="card"><div class="error">${h(e.message)}</div></div>`; });
   window.scrollTo(0, 0);
@@ -674,7 +675,7 @@ async function viewFinance(view, month) {
   const { rows, history } = await api('GET', `/api/finance?month=${month}`);
   const edit = can('financeiro', 'edit');
   const ent = rows.filter(r => r.type === 'entrada').reduce((s, r) => s + r.amount, 0);
-  const sai = rows.filter(r => r.type === 'saida').reduce((s, r) => s + r.amount, 0);
+  const sai = rows.filter(r => r.type === 'saida' && r.paid !== false).reduce((s, r) => s + r.amount, 0); // contas a pagar ainda não contam
   const byMethod = {};
   rows.filter(r => r.type === 'entrada').forEach(r => { const k = r.method || 'Não informado'; byMethod[k] = (byMethod[k] || 0) + r.amount; });
   view.innerHTML = `<div class="page-head"><div><h1>Financeiro</h1><div class="muted">Balanço de ${monthLabel(month)}</div></div>
@@ -693,7 +694,7 @@ async function viewFinance(view, month) {
     </div>
     <div class="card"><div class="card-head"><h2>Lançamentos</h2></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Contato / cliente</th><th>Onde</th><th>Descrição</th><th class="r">Valor</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>
       ${rows.length ? rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${r.client_id ? `<a href="#/clientes/${r.client_id}">${h(r.client_name || r.contact)}</a>` : h(r.contact)}</td>
-        <td>${h(r.method)}</td><td class="small">${h(r.description)}${r.charge_id ? ' <span class="badge accent">cobrança</span>' : ''}</td>
+        <td>${h(r.method)}</td><td class="small">${h(r.description)}${r.charge_id ? ' <span class="badge accent">cobrança</span>' : ''}${r.category ? ` <span class="badge neutral">${h(r.category)}</span>` : ''}${r.paid === false ? ' <span class="badge warn">a pagar</span>' : ''}</td>
         <td class="r num ${r.type === 'entrada' ? 'up' : 'down'}"><b>${r.type === 'entrada' ? '+' : '−'} ${brl(r.amount)}</b></td>
         ${edit ? `<td class="r"><button class="btn ghost sm" data-edit="${r.id}">Editar</button></td>` : ''}</tr>`).join('')
         : `<tr><td colspan="6" class="empty">Nenhum lançamento em ${monthLabel(month)}.</td></tr>`}</tbody></table></div></div>`;
@@ -730,6 +731,95 @@ async function editFinance(f, reload) {
   onSubmit($('form', el), async d => {
     if (f.id) await api('PUT', `/api/finance/${f.id}`, d); else await api('POST', '/api/finance', d);
     close(); toast('Lançamento salvo!'); reload();
+  });
+}
+
+// ---------- Gastos ----------
+const EXPENSE_CATS = ['Ferramentas e assinaturas', 'Anúncios da Vizion', 'Equipe e freelancers', 'Impostos e taxas (MEI/DAS)', 'Contador',
+  'Internet e telefone', 'Aluguel e contas fixas', 'Equipamentos', 'Cursos e capacitação', 'Transporte', 'Alimentação', 'Pessoal', 'Outros'];
+const expStatus = r => r.paid !== false ? ['ok', 'Pago'] : r.date < todayStr() ? ['bad', 'Atrasada'] : ['warn', 'A pagar'];
+
+async function viewExpenses(view, month) {
+  month = month || view.dataset.xmonth || thisMonth();
+  view.dataset.xmonth = month;
+  const { rows, history, entradas, categories } = await api('GET', `/api/expenses?month=${month}`);
+  const edit = can('financeiro', 'edit');
+  const paid = rows.filter(r => r.paid !== false), open = rows.filter(r => r.paid === false);
+  const gasto = paid.reduce((s, r) => s + r.amount, 0), apagar = open.reduce((s, r) => s + r.amount, 0);
+  const result = entradas - gasto;
+  const byCat = {};
+  rows.forEach(r => { const k = r.category || 'Sem categoria'; byCat[k] = (byCat[k] || 0) + r.amount; });
+  const catTotal = gasto + apagar;
+  const cats = [...new Set([...EXPENSE_CATS, ...categories])];
+  view.innerHTML = `<div class="page-head"><div><h1>Gastos</h1><div class="muted">Contas e despesas de ${monthLabel(month)}</div></div>
+    <div class="actions"><button class="btn secondary sm" id="prev">‹</button><input type="month" id="m" value="${month}" style="width:auto"><button class="btn secondary sm" id="next">›</button>
+    ${edit ? '<button class="btn secondary" id="copy">↻ Trazer contas fixas</button><button class="btn" id="add">+ Novo gasto</button>' : ''}</div></div>
+    <div class="stats">
+      <div class="stat"><div class="k">Recebido no mês</div><div class="v up">${brl(entradas)}</div><div class="d muted">entradas do Financeiro</div></div>
+      <div class="stat"><div class="k">Gasto no mês</div><div class="v down">${brl(gasto)}</div><div class="d muted">${paid.length} conta(s) paga(s)</div></div>
+      <div class="stat"><div class="k">A pagar</div><div class="v" style="color:var(--warn)">${brl(apagar)}</div><div class="d muted">${open.length} conta(s) em aberto</div></div>
+      <div class="stat"><div class="k">Resultado final</div><div class="v ${result >= 0 ? 'up' : 'down'}">${brl(result)}</div><div class="d muted">${apagar ? `pagando tudo: ${brl(result - apagar)}` : 'recebido − gasto'}</div></div>
+    </div>
+    <div class="two-col" style="margin-bottom:18px">
+      <div class="card"><h2 style="margin-bottom:12px">Onde o dinheiro foi</h2>${catTotal ? Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
+        `<div class="cat-row"><div class="cat-top"><span>${h(k)}</span><b class="num">${brl(v)} <span class="muted small">${Math.round(v / catTotal * 100)}%</span></b></div>
+         <div class="cat-bar"><i style="width:${Math.max(2, v / catTotal * 100)}%"></i></div></div>`).join('') : '<div class="empty">Nenhum gasto lançado neste mês.</div>'}</div>
+      <div class="card"><h2 style="margin-bottom:12px">Mês a mês</h2>${history.length ? `<div class="table-wrap"><table><thead><tr><th>Mês</th><th class="r">Recebido</th><th class="r">Gasto</th><th class="r">Resultado</th></tr></thead><tbody>
+        ${history.slice().reverse().map(x => `<tr${x.month === month ? ' class="hl"' : ''}><td>${monthLabel(x.month)}</td><td class="r num up">${brl(x.entradas)}</td><td class="r num down">${brl(x.saidas)}</td>
+          <td class="r num ${x.entradas - x.saidas >= 0 ? 'up' : 'down'}"><b>${brl(x.entradas - x.saidas)}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Sem histórico.</div>'}</div>
+    </div>
+    <div class="card"><div class="card-head"><h2>Contas do mês</h2></div><div class="table-wrap"><table><thead><tr><th>Data / vencimento</th><th>Descrição</th><th>Categoria</th><th>Pago com</th><th>Situação</th><th class="r">Valor</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>
+      ${rows.length ? rows.map(r => { const [cls, lbl] = expStatus(r); return `<tr><td>${fmtDate(r.date)}</td>
+        <td>${h(r.description || r.contact || '—')}${r.recurring ? ' <span class="badge accent" title="Conta fixa: repete todo mês">fixa</span>' : ''}${r.contact && r.description ? `<div class="small muted">${h(r.contact)}</div>` : ''}</td>
+        <td class="small">${h(r.category || '—')}</td><td class="small">${h(r.method || '—')}</td><td><span class="badge ${cls}">${lbl}</span></td>
+        <td class="r num down"><b>${brl(r.amount)}</b></td>
+        ${edit ? `<td class="r nowrap">${r.paid === false ? `<button class="btn sm" data-pay="${r.id}">Paguei</button> ` : ''}<button class="btn ghost sm" data-edit="${r.id}">Editar</button></td>` : ''}</tr>`; }).join('')
+        : `<tr><td colspan="7" class="empty">Nenhum gasto em ${monthLabel(month)}.${edit ? ' Clique em "+ Novo gasto" para lançar.' : ''}</td></tr>`}</tbody></table></div></div>`;
+  const reload = () => viewExpenses(view, month);
+  $('#m').onchange = e => viewExpenses(view, e.target.value);
+  $('#prev').onclick = () => viewExpenses(view, shiftMonth(month, -1));
+  $('#next').onclick = () => viewExpenses(view, shiftMonth(month, 1));
+  $('#add')?.addEventListener('click', () => editExpense({ date: month === thisMonth() ? todayStr() : `${month}-01`, paid: true }, cats, reload));
+  $('#copy')?.addEventListener('click', async () => {
+    try { const r = await api('POST', '/api/expenses/copy-fixed', { month }); toast(r.created ? `${r.created} conta(s) fixa(s) trazida(s) de ${monthLabel(shiftMonth(month, -1))} como "a pagar".` : 'Nenhuma conta fixa nova para trazer do mês anterior.'); reload(); }
+    catch (e) { fail(e); }
+  });
+  $$('[data-edit]', view).forEach(b => b.onclick = () => editExpense(rows.find(r => r.id == b.dataset.edit), cats, reload));
+  $$('[data-pay]', view).forEach(b => b.onclick = () => payExpense(rows.find(r => r.id == b.dataset.pay), reload));
+}
+function payExpense(r, reload) {
+  const { el, close } = modal('Marcar como paga', `<form><p class="muted" style="margin-top:0">${h(r.description || r.category)} — <b>${brl(r.amount)}</b></p><div class="grid g2">
+    ${field('date', 'Data do pagamento', todayStr(), 'date', 'required')}
+    <div class="field"><label>Pago com</label><input name="method" list="methods" value="${h(r.method)}" placeholder="Pix, cartão…"></div></div>${methodsDatalist()}
+    <div class="modal-foot"><button type="button" class="btn secondary" data-close>Cancelar</button><button class="btn" type="submit">Confirmar pagamento</button></div></form>`);
+  $$('[data-close]', el).forEach(b => b.onclick = close);
+  onSubmit($('form', el), async d => { await api('POST', `/api/expenses/${r.id}/pay`, d); close(); toast('Conta marcada como paga!'); reload(); });
+}
+function editExpense(f, cats, reload) {
+  const { el, close } = modal(f.id ? 'Editar gasto' : 'Novo gasto', `<form><div class="grid g2">
+    ${field('description', 'Descrição (o que é)', f.description, 'text', 'required placeholder="Ex.: Canva, Internet, DAS do MEI…"')}
+    <div class="field"><label>Categoria</label><input name="category" list="exp-cats" value="${h(f.category)}" placeholder="Escolha ou digite"></div>
+    ${field('amount', 'Valor (R$)', f.amount ?? '', 'number', 'step="0.01" min="0" required')}
+    ${field('date', f.paid === false ? 'Vencimento' : 'Data', f.date || todayStr(), 'date', 'required')}
+    ${field('contact', 'Pago para (opcional)', f.contact, 'text', 'placeholder="Empresa ou pessoa"')}
+    <div class="field"><label>Pago com</label><input name="method" list="methods" value="${h(f.method)}" placeholder="Pix, cartão, boleto…"></div>
+    <div class="field span2"><label class="radio"><input type="radio" name="st" value="pago" ${f.paid !== false ? 'checked' : ''}> Já paguei</label>
+      <label class="radio"><input type="radio" name="st" value="apagar" ${f.paid === false ? 'checked' : ''}> Ainda vou pagar (conta a pagar)</label></div>
+    <div class="field span2"><label class="radio"><input type="checkbox" name="recurring" ${f.recurring ? 'checked' : ''}> Conta fixa — repete todo mês (ex.: aluguel, internet, assinaturas)</label></div>
+    </div><datalist id="exp-cats">${cats.map(c => `<option>${h(c)}</option>`).join('')}</datalist>${methodsDatalist()}
+    <div class="modal-foot">${f.id ? '<button type="button" class="btn ghost" id="x-del" style="margin-right:auto;color:var(--bad)">Excluir</button>' : ''}
+    <button type="button" class="btn secondary" data-close>Cancelar</button><button class="btn" type="submit">Salvar</button></div></form>`);
+  $$('[data-close]', el).forEach(b => b.onclick = close);
+  const dateLbl = $('label[for=f-date]', el);
+  $$('[name=st]', el).forEach(r => r.onchange = () => { dateLbl.textContent = $('[name=st]:checked', el).value === 'apagar' ? 'Vencimento' : 'Data'; });
+  $('#x-del', el)?.addEventListener('click', async () => {
+    if (await confirmBox('Excluir este gasto?')) { await api('DELETE', `/api/finance/${f.id}`).catch(fail); close(); reload(); }
+  });
+  onSubmit($('form', el), async d => {
+    const body = { ...d, type: 'saida', paid: d.st !== 'apagar', client_id: f.client_id || '' };
+    delete body.st;
+    if (f.id) await api('PUT', `/api/finance/${f.id}`, body); else await api('POST', '/api/finance', body);
+    close(); toast('Gasto salvo!'); reload();
   });
 }
 
