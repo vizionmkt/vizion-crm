@@ -334,9 +334,26 @@ function chargesTable(rows, reload, { showClient = true } = {}) {
 }
 
 // ---------- Painel ----------
+// aviso no painel quando a última atualização da Meta de algum cliente falhou
+async function metaSyncWarning(view) {
+  let log;
+  try { log = await api('GET', '/api/meta/log'); } catch { return; }
+  const last = {};
+  for (const l of log) if (!(l.client_name in last)) last[l.client_name] = l; // o log vem do mais novo para o mais antigo
+  const bad = Object.values(last).filter(l => !l.ok);
+  if (!bad.length || !view.isConnected) return;
+  const head = view.querySelector('.page-head');
+  if (!head || view.querySelector('.meta-warn')) return;
+  head.insertAdjacentHTML('afterend', `<div class="card meta-warn" style="border-color:var(--bad);margin-bottom:16px">
+    <b style="color:var(--bad)">⚠ A última atualização automática da Meta falhou</b>
+    <div class="small" style="margin-top:6px">${bad.map(l => `<div><b>${h(l.client_name)}</b> (${monthLabel(l.month)}): ${h(l.message.replace(/^Não atualizado — /, ''))}</div>`).join('')}</div>
+    <div class="small muted" style="margin-top:6px">Os números desses clientes podem estar incompletos. Depois de resolver, use “Atualizar este mês” em Configurações.</div></div>`);
+}
+
 async function viewDashboard(view) {
   const d = await api('GET', '/api/dashboard');
   const f = d.finance;
+  if (isAdmin()) setTimeout(() => metaSyncWarning(view), 0);
   view.innerHTML = `<div class="page-head"><div><h1>Olá, ${h(state.me.name.split(' ')[0])}!</h1><div class="muted">Resumo de ${monthLabel(d.month)}</div></div></div>
     <div class="stats">
       ${d.clients != null ? `<div class="stat"><div class="k">Clientes ativos</div><div class="v">${d.clients}</div></div>` : ''}
