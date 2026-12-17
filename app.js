@@ -46,6 +46,7 @@ const I = {
   money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>',
   cog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 14h2v2H8z" fill="currentColor"/></svg>',
   receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/></svg>',
   lead: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>',
@@ -164,6 +165,7 @@ function navItems() {
   const items = [['#/painel', 'Painel', I.dash]];
   if (can('leads')) items.push(['#/leads', 'Leads', I.lead]);
   if (['clientes', 'metricas', 'acessos'].some(m => can(m))) items.push(['#/clientes', 'Clientes', I.clients]);
+  if (can('metricas')) items.push(['#/programacao', 'Programação', I.cal]);
   if (can('resultados')) items.push(['#/resultados', 'Resultados', I.chart]);
   if (can('cobrancas')) items.push(['#/cobrancas', 'Cobranças', I.charge]);
   if (can('financeiro')) items.push(['#/financeiro', 'Financeiro', I.money], ['#/gastos', 'Gastos', I.receipt]);
@@ -200,7 +202,7 @@ function route() {
   const parts = hash.slice(2).split('/');
   const routes = {
     painel: viewDashboard, leads: viewLeads, resultados: viewResults, clientes: parts[1] ? () => viewClient(parts[1], parts[2]) : viewClients,
-    cobrancas: viewCharges, financeiro: viewFinance, gastos: viewExpenses, usuarios: viewUsers, configuracoes: viewSettings,
+    programacao: viewContent, cobrancas: viewCharges, financeiro: viewFinance, gastos: viewExpenses, usuarios: viewUsers, configuracoes: viewSettings,
   };
   (routes[parts[0]] || viewDashboard)(view).catch(e => { view.innerHTML = `<div class="card"><div class="error">${h(e.message)}</div></div>`; });
   window.scrollTo(0, 0);
@@ -1138,6 +1140,106 @@ function analyzeMonth(t, p, month, nome, temDados, temAnterior) {
     }
   } else out.push(`<p>Este é o primeiro mês com dados registrados — a partir do próximo relatório, os números serão comparados mês a mês.</p>`);
   return out.join('');
+}
+
+// ---------- Programação de conteúdo ----------
+const CONTENT_STATUS = { publicado: ['Publicado', 'pub'], agendado: ['Agendado', 'ag'], planejado: ['Planejado', 'pl'] };
+const NET_ICON = { instagram: 'IG', facebook: 'FB', '': '✎' };
+const bestStatus = list => list.some(p => p.status === 'publicado') ? 'publicado' : list.some(p => p.status === 'agendado') ? 'agendado' : 'planejado';
+
+async function viewContent(view, month, cid) {
+  month = month || view.dataset.cmonth || thisMonth();
+  view.dataset.cmonth = month;
+  const d = await api('GET', `/api/content?month=${month}`);
+  const clients = d.clients;
+  cid = Number(cid || view.dataset.ccid) || clients[0]?.id;
+  if (!clients.some(c => c.id === cid)) cid = clients[0]?.id;
+  view.dataset.ccid = cid || '';
+  const edit = can('metricas', 'edit');
+  const [y, m] = month.split('-').map(Number);
+  const N = new Date(y, m, 0).getDate();
+  const wd = day => (new Date(y, m - 1, day).getDay() + 6) % 7; // 0 = segunda
+  const today = todayStr();
+  const by = {};
+  for (const p of d.posts) ((by[p.client_id] ||= {})[+p.day.slice(8)] ||= []).push(p);
+  const cl = clients.find(c => c.id === cid);
+  const mine = by[cid] || {};
+  const count = st => Object.values(mine).flat().filter(p => p.status === st).length;
+  const daysWith = Object.keys(mine).length;
+  const ls = d.lastSync;
+  const lsBad = ls?.rows.filter(r => !r.ok) || [];
+
+  const cell = (day) => {
+    const list = mine[day] || [];
+    const date = `${month}-${String(day).padStart(2, '0')}`;
+    const st = list.length ? CONTENT_STATUS[bestStatus(list)][1] : '';
+    return `<div class="cal-day ${st} ${wd(day) >= 5 ? 'we' : ''} ${date === today ? 'today' : ''}" data-day="${day}" tabindex="0">
+      <div class="cal-n">${day}</div>
+      ${list.slice(0, 3).map(p => `<div class="cal-item" title="${h(CONTENT_STATUS[p.status]?.[0] + (p.note ? ': ' + p.note : ''))}"><b>${NET_ICON[p.network] ?? '✎'}</b> ${h(p.kind || 'Post')}</div>`).join('')}
+      ${list.length > 3 ? `<div class="cal-item more">+${list.length - 3}</div>` : ''}</div>`;
+  };
+
+  view.innerHTML = `<div class="page-head"><div><h1>Programação</h1><div class="muted">Calendário de conteúdo de ${monthLabel(month)}</div></div>
+    <div class="actions"><button class="btn secondary sm" id="prev">‹</button><input type="month" id="m" value="${month}" style="width:auto"><button class="btn secondary sm" id="next">›</button>
+    ${isAdmin() ? '<button class="btn secondary" id="csync" title="Busca agora os posts publicados e agendados de cada cliente">↻ Buscar da Meta</button>' : ''}</div></div>
+    ${ls ? `<div class="small muted" style="margin:-8px 0 14px">Última busca na Meta: ${new Date(ls.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · a busca automática roda de 2 em 2 dias, às 8h${lsBad.length ? ` · <span style="color:var(--bad)">com erro em ${lsBad.length} cliente(s)</span>` : ''}</div>` : ''}
+    ${!clients.length ? '<div class="card"><div class="empty">Nenhum cliente ativo.</div></div>' : `
+    <div class="card" style="margin-bottom:18px"><div class="card-head"><h2>Todos os clientes</h2>
+      <div class="cal-legend small"><span><i class="pub"></i>publicado</span><span><i class="ag"></i>agendado</span><span><i class="pl"></i>planejado</span></div></div>
+      <div class="table-wrap"><table class="ov"><thead><tr><th>Cliente</th>${Array.from({ length: N }, (_, i) => `<th class="${wd(i + 1) >= 5 ? 'we' : ''}">${i + 1}<div class="wdl">${'STQQSSD'[wd(i + 1)]}</div></th>`).join('')}<th class="r">Dias</th></tr></thead><tbody>
+      ${clients.map(c => { const b = by[c.id] || {}; return `<tr class="ov-row ${c.id === cid ? 'sel' : ''}" data-cid="${c.id}"><td class="nowrap"><b>${h(c.name)}</b></td>
+        ${Array.from({ length: N }, (_, i) => { const l = b[i + 1]; return `<td class="ov-c ${wd(i + 1) >= 5 ? 'we' : ''}">${l ? `<i class="${CONTENT_STATUS[bestStatus(l)][1]}" title="${l.length} conteúdo(s)"></i>` : ''}</td>`; }).join('')}
+        <td class="r num"><b>${Object.keys(b).length}</b></td></tr>`; }).join('')}</tbody></table></div></div>
+
+    <div class="card"><div class="card-head"><div><h2>${h(cl.name)}</h2><div class="small muted">${cl.ig_username ? '@' + h(cl.ig_username) : 'Instagram não vinculado — só marcação manual'}</div></div>
+      <div class="small muted" style="text-align:right"><b>${daysWith}</b> dia(s) com conteúdo · ${count('publicado')} publicado(s) · ${count('agendado')} agendado(s) · ${count('planejado')} planejado(s)</div></div>
+      ${edit ? '<div class="small muted" style="margin-bottom:10px">Clique num dia para ver o que tem ou marcar um conteúdo à mão.</div>' : ''}
+      <div class="cal"><div class="cal-h">Segunda</div><div class="cal-h">Terça</div><div class="cal-h">Quarta</div><div class="cal-h">Quinta</div><div class="cal-h">Sexta</div><div class="cal-h we">Sábado</div><div class="cal-h we">Domingo</div>
+        ${'<div class="cal-day empty"></div>'.repeat(wd(1))}${Array.from({ length: N }, (_, i) => cell(i + 1)).join('')}</div></div>`}`;
+
+  const reload = () => viewContent(view, month, cid);
+  $('#m').onchange = e => viewContent(view, e.target.value, cid);
+  $('#prev').onclick = () => viewContent(view, shiftMonth(month, -1), cid);
+  $('#next').onclick = () => viewContent(view, shiftMonth(month, 1), cid);
+  $$('.ov-row', view).forEach(r => r.onclick = () => { viewContent(view, month, Number(r.dataset.cid)).then(() => $('.cal', view)?.scrollIntoView({ behavior: 'smooth', block: 'start' })); });
+  $$('.cal-day[data-day]', view).forEach(c => {
+    const open = () => contentDay(cl, `${month}-${String(c.dataset.day).padStart(2, '0')}`, mine[+c.dataset.day] || [], d.kinds, edit, reload);
+    c.onclick = open; c.onkeydown = e => { if (e.key === 'Enter') open(); };
+  });
+  $('#csync')?.addEventListener('click', async e => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Buscando…';
+    try {
+      const r = await api('POST', '/api/content/sync', {});
+      const ok = r.synced.filter(x => x.ok).length;
+      toast(r.synced.length ? `${ok} de ${r.synced.length} cliente(s) atualizado(s)` : 'Nenhum cliente com Instagram vinculado.', ok < r.synced.length);
+      reload();
+    } catch (err) { fail(err); b.disabled = false; b.textContent = '↻ Buscar da Meta'; }
+  });
+}
+
+function contentDay(cl, date, list, kinds, edit, reload) {
+  const wdName = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(date + 'T12:00').getDay()];
+  const item = p => `<div class="cd-item"><div><span class="badge ${p.status === 'publicado' ? 'ok' : p.status === 'agendado' ? 'warn' : 'accent'}">${CONTENT_STATUS[p.status]?.[0] || p.status}</span>
+      <b>${h(p.kind || 'Post')}</b> <span class="muted small">${p.network === 'instagram' ? 'Instagram' : p.network === 'facebook' ? 'Facebook' : ''}${p.source === 'meta' ? ' · encontrado na Meta' : ' · marcado à mão'}</span>
+      ${p.note ? `<div class="small" style="margin-top:3px">${h(p.note)}</div>` : ''}${p.link ? `<div class="small"><a href="${h(p.link)}" target="_blank" rel="noopener">ver post ↗</a></div>` : ''}</div>
+      ${edit && p.source === 'manual' ? `<button class="btn ghost sm" data-del="${p.id}" style="color:var(--bad)">Excluir</button>` : ''}</div>`;
+  const { el, close } = modal(`${fmtDate(date)} · ${wdName}`, `
+    ${list.length ? list.map(item).join('') : '<div class="empty" style="padding:10px 0">Nada programado neste dia.</div>'}
+    ${edit ? `<form style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px"><h3 style="margin-bottom:10px">Marcar conteúdo</h3>
+      <div class="grid g2">
+        <div class="field"><label>Tipo</label><select name="kind">${kinds.map(k => `<option>${h(k)}</option>`).join('')}</select></div>
+        <div class="field"><label>Situação</label><select name="status"><option value="planejado">Planejado</option><option value="agendado">Agendado</option><option value="publicado">Publicado</option></select></div>
+        <div class="field"><label>Rede</label><select name="network"><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="">Outra / as duas</option></select></div>
+        ${field('note', 'Observação (opcional)', '', 'text', 'maxlength="500" placeholder="ex.: post da promoção"')}
+      </div>
+      <div class="modal-foot"><button type="button" class="btn secondary" data-close>Fechar</button><button class="btn" type="submit">Marcar dia</button></div></form>`
+    : '<div class="modal-foot"><button class="btn secondary" data-close>Fechar</button></div>'}`, { eyebrow: cl.name });
+  $$('[data-close]', el).forEach(b => b.onclick = close);
+  const f = $('form', el);
+  if (f) onSubmit(f, async v => { await api('POST', '/api/content', { ...v, client_id: cl.id, day: date }); close(); toast('Dia marcado!'); reload(); });
+  $$('[data-del]', el).forEach(b => b.onclick = async () => {
+    try { await api('DELETE', `/api/content/${b.dataset.del}`); close(); toast('Marcação excluída.'); reload(); } catch (e) { fail(e); }
+  });
 }
 
 // ---------- Integração com a Meta (Configurações) ----------

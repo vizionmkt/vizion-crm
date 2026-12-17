@@ -313,7 +313,50 @@ const Backend = (() => {
     }).eq('id', Number(params.id)));
     return { ok: true };
   });
-  route('GET', '/api/meta/log', async () => { adminOnly(); return run(sb.from('sync_log').select('*').order('run_at', { ascending: false }).limit(40)); });
+  route('GET', '/api/meta/log', async () => { adminOnly(); return run(sb.from('sync_log').select('*').order('run_at', { ascending: false }).limit(80)); });
+
+  // programação de conteúdo (calendário de posts por cliente)
+  const CONTENT_KINDS = ['Post', 'Reels', 'Carrossel', 'Stories', 'Vídeo', 'Live'];
+  route('GET', '/api/content', async ({ query }) => {
+    need('metricas', 'view', 'Sem permissão para ver a programação.');
+    const month = isMonth(query.month) ? query.month : today().slice(0, 7);
+    const [clients, posts] = await Promise.all([
+      run(sb.from('clients').select('id, name, ig_username, ig_account_id').eq('active', true).order('name')),
+      run(sb.from('content_posts').select('*').gte('day', `${month}-01`).lte('day', `${month}-${lastDay(month)}`).order('day').order('id')),
+    ]);
+    let lastSync = null;
+    if (isAdmin()) {
+      const l = await run(sb.from('sync_log').select('run_at, client_name, ok, message').like('client_name', 'Programação · %').order('run_at', { ascending: false }).limit(30));
+      if (l.length) { const t = l[0].run_at.slice(0, 16); lastSync = { at: l[0].run_at, rows: l.filter(x => x.run_at.slice(0, 16) === t) }; }
+    }
+    return { month, clients, posts, kinds: CONTENT_KINDS, lastSync };
+  });
+  route('POST', '/api/content', async ({ body }) => {
+    need('metricas', 'edit', 'Sem permissão para editar a programação.');
+    if (!isDate(body.day)) fail('Data inválida.');
+    if (!body.client_id) fail('Escolha o cliente.');
+    const status = ['planejado', 'agendado', 'publicado'].includes(body.status) ? body.status : 'planejado';
+    const r = await run(sb.from('content_posts').insert({
+      client_id: Number(body.client_id), day: body.day, source: 'manual', network: ['instagram', 'facebook'].includes(body.network) ? body.network : '',
+      status, kind: str(body.kind, 40), note: str(body.note, 500), link: str(body.link, 500),
+    }).select('id').single());
+    return { id: r.id };
+  });
+  route('PUT', '/api/content/:id', async ({ params, body }) => {
+    need('metricas', 'edit', 'Sem permissão para editar a programação.');
+    const status = ['planejado', 'agendado', 'publicado'].includes(body.status) ? body.status : 'planejado';
+    await run(sb.from('content_posts').update({
+      status, kind: str(body.kind, 40), note: str(body.note, 500), network: ['instagram', 'facebook'].includes(body.network) ? body.network : '',
+      ...(isDate(body.day) ? { day: body.day } : {}),
+    }).eq('id', Number(params.id)).eq('source', 'manual'));
+    return { ok: true };
+  });
+  route('DELETE', '/api/content/:id', async ({ params }) => {
+    need('metricas', 'edit', 'Sem permissão para editar a programação.');
+    await run(sb.from('content_posts').delete().eq('id', Number(params.id)).eq('source', 'manual'));
+    return { ok: true };
+  });
+  route('POST', '/api/content/sync', async ({ body }) => { adminOnly(); return invokeMeta({ action: 'content', ...(body.client_id ? { client_id: Number(body.client_id) } : {}) }); });
   route('DELETE', '/api/metrics/:id', async ({ params }) => { need('metricas', 'edit'); await run(sb.from('metrics').delete().eq('id', Number(params.id))); return { ok: true }; });
 
   // resultados (soma dos meses que se sobrepõem ao período)
