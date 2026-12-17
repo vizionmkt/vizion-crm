@@ -1191,7 +1191,8 @@ async function viewContent(view, month, cid) {
         ${Array.from({ length: N }, (_, i) => { const l = b[i + 1]; return `<td class="ov-c ${wd(i + 1) >= 5 ? 'we' : ''}">${l ? `<i class="${CONTENT_STATUS[bestStatus(l)][1]}" title="${l.length} conteúdo(s)"></i>` : ''}</td>`; }).join('')}
         <td class="r num"><b>${Object.keys(b).length}</b></td></tr>`; }).join('')}</tbody></table></div></div>
 
-    <div class="card"><div class="card-head"><div><h2>${h(cl.name)}</h2><div class="small muted">${cl.ig_username ? '@' + h(cl.ig_username) : 'Instagram não vinculado — só marcação manual'}</div></div>
+    <div class="card"><div class="card-head"><div><label for="cpick" class="small muted" style="margin-bottom:2px">Calendário do cliente</label>
+      <select id="cpick" class="cpick">${clients.map(c => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select><div class="small muted">${cl.ig_username ? '@' + h(cl.ig_username) : 'Instagram não vinculado — só marcação manual'}</div></div>
       <div class="small muted" style="text-align:right"><b>${daysWith}</b> dia(s) com conteúdo · ${count('publicado')} publicado(s) · ${count('agendado')} agendado(s) · ${count('planejado')} planejado(s)</div></div>
       ${edit ? '<div class="small muted" style="margin-bottom:10px">Clique num dia para ver o que tem ou marcar um conteúdo à mão.</div>' : ''}
       <div class="cal"><div class="cal-h">Segunda</div><div class="cal-h">Terça</div><div class="cal-h">Quarta</div><div class="cal-h">Quinta</div><div class="cal-h">Sexta</div><div class="cal-h we">Sábado</div><div class="cal-h we">Domingo</div>
@@ -1201,6 +1202,7 @@ async function viewContent(view, month, cid) {
   $('#m').onchange = e => viewContent(view, e.target.value, cid);
   $('#prev').onclick = () => viewContent(view, shiftMonth(month, -1), cid);
   $('#next').onclick = () => viewContent(view, shiftMonth(month, 1), cid);
+  $('#cpick', view)?.addEventListener('change', e => viewContent(view, month, Number(e.target.value)).then(() => $('#cpick', view)?.scrollIntoView({ block: 'start' })));
   $$('.ov-row', view).forEach(r => r.onclick = () => { viewContent(view, month, Number(r.dataset.cid)).then(() => $('.cal', view)?.scrollIntoView({ behavior: 'smooth', block: 'start' })); });
   $$('.cal-day[data-day]', view).forEach(c => {
     const open = () => contentDay(cl, `${month}-${String(c.dataset.day).padStart(2, '0')}`, mine[+c.dataset.day] || [], d.kinds, edit, reload);
