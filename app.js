@@ -1182,7 +1182,7 @@ async function viewContent(view, month, cid) {
   view.innerHTML = `<div class="page-head"><div><h1>Programação</h1><div class="muted">Calendário de conteúdo de ${monthLabel(month)}</div></div>
     <div class="actions"><button class="btn secondary sm" id="prev">‹</button><input type="month" id="m" value="${month}" style="width:auto"><button class="btn secondary sm" id="next">›</button>
     ${isAdmin() ? '<button class="btn secondary" id="csync" title="Busca agora os posts publicados e agendados de cada cliente">↻ Buscar da Meta</button>' : ''}</div></div>
-    ${ls ? `<div class="small muted" style="margin:-8px 0 14px">Última busca na Meta: ${new Date(ls.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · a busca automática roda todo dia às 22h${lsBad.length ? ` · <span style="color:var(--bad)">com erro em ${lsBad.length} cliente(s)</span>` : ''}</div>` : ''}
+    ${ls ? `<div class="small muted" style="margin:-8px 0 14px">Última busca na Meta: ${new Date(ls.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · a busca automática roda todo dia às 13h${lsBad.length ? ` · <span style="color:var(--bad)">com erro em ${lsBad.length} cliente(s)</span>` : ''}</div>` : ''}
     ${!clients.length ? '<div class="card"><div class="empty">Nenhum cliente ativo.</div></div>' : `
     <div class="card" style="margin-bottom:18px"><div class="card-head"><h2>Todos os clientes</h2>
       <div class="cal-legend small"><span><i class="pub"></i>publicado</span><span><i class="ag"></i>agendado</span><span><i class="pl"></i>planejado</span></div></div>
