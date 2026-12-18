@@ -356,6 +356,26 @@ const Backend = (() => {
     await run(sb.from('content_posts').delete().eq('id', Number(params.id)).eq('source', 'manual'));
     return { ok: true };
   });
+  // conferência diária dos agendados no Meta Business Suite: troca os agendados de hoje em diante desse cliente pelo que está lá
+  route('POST', '/api/content/planner', async ({ body }) => {
+    adminOnly();
+    const cid = Number(body.client_id);
+    if (!cid) fail('Escolha o cliente.');
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (items.length > 200) fail('Lista grande demais.');
+    const from = today();
+    const now = new Date(Date.now() - 3 * 3600e3).toISOString();
+    const stamp = `${now.slice(8, 10)}/${now.slice(5, 7)} ${now.slice(11, 16)}`;
+    const rows = items.filter(i => isDate(i.day) && i.day >= from).map(i => ({
+      client_id: cid, day: i.day, source: 'manual', status: 'agendado',
+      network: ['instagram', 'facebook'].includes(i.network) ? i.network : '',
+      kind: CONTENT_KINDS.includes(i.kind) ? i.kind : 'Post',
+      note: str(`Programado no Meta Business Suite (conferido em ${stamp})${i.time ? ' · ' + str(i.time, 5) : ''}${i.caption ? ' — ' + Array.from(String(i.caption).replace(/\s+/g, ' ').trim()).slice(0, 150).join('') : ''}`, 1000), link: '',
+    }));
+    await run(sb.from('content_posts').delete().eq('client_id', cid).eq('source', 'manual').eq('status', 'agendado').like('note', 'Programado no Meta Business Suite%').gte('day', from));
+    if (rows.length) await run(sb.from('content_posts').insert(rows));
+    return { ok: true, client_id: cid, saved: rows.length, ignored: items.length - rows.length };
+  });
   route('POST', '/api/content/sync', async ({ body }) => { adminOnly(); return invokeMeta({ action: 'content', ...(body.client_id ? { client_id: Number(body.client_id) } : {}) }); });
   route('DELETE', '/api/metrics/:id', async ({ params }) => { need('metricas', 'edit'); await run(sb.from('metrics').delete().eq('id', Number(params.id))); return { ok: true }; });
 
