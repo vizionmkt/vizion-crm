@@ -1311,6 +1311,11 @@ const SOURCES = { trafego: 'Tráfego pago', indicacao: 'Indicação', organico: 
 const SOURCE_HINT = { trafego: 'Tráfego pago (campanha/anúncio)', indicacao: 'Indicação', organico: 'Orgânico (sem anúncio)', impulsionamento: 'Impulsionamento (post impulsionado)', outro: 'Outro' };
 const SOURCE_BADGE = { trafego: 'accent', impulsionamento: 'warn', organico: 'ok', indicacao: 'neutral', outro: 'neutral' };
 const STATUS = { novo: 'Primeiro contato', contato: 'Atendimento', reuniao: 'Reunião agendada', proposta: 'Contrato', fechado: 'Virou cliente', perdido: 'Perdido' };
+// tipo do lead: mentoria segue as mesmas etapas, mas ao fechar não vira cliente mensal
+const LEAD_KINDS = { mensal: 'Cliente mensal', mentoria: 'Mentoria' };
+const isMentoria = l => l.kind === 'mentoria';
+const leadStatus = l => (l.status === 'fechado' && isMentoria(l) ? 'Mentoria fechada' : STATUS[l.status]);
+const mentoriaBadge = l => (isMentoria(l) ? '<span class="badge mentoria">Mentoria</span>' : '');
 // etapas do quadro (os leads "Virou cliente" e "Perdido" saem do quadro)
 const STAGES = [['novo', '#f5b942'], ['contato', '#f59e5b'], ['reuniao', '#f2795f'], ['proposta', '#ef5f6b']];
 const ICON_VIEW = {
@@ -1329,13 +1334,14 @@ async function viewLeads(view) {
   const { leads, spend } = await api('GET', '/api/leads');
   const clients = await api('GET', '/api/clients').catch(() => []);
   const edit = can('leads', 'edit');
-  const f = view._lf || (view._lf = { month: '', status: '', source: '', network: '', q: '', owner: '' });
+  const f = view._lf || (view._lf = { month: '', status: '', source: '', network: '', kind: '', q: '', owner: '' });
   let vmode = getPref('vz-leads-view', 'quadro');
   const networks = [...new Set([...NETWORKS, ...leads.map(l => l.network), ...spend.map(s => s.network)].filter(Boolean))];
   view.innerHTML = `<div class="page-head"><div><h1>Leads da Vizion</h1><div class="muted">Seus potenciais clientes: do primeiro contato ao contrato fechado, com a origem de cada um</div></div>
     <div class="actions">${edit ? '<button class="btn secondary" id="add-spend">+ Investimento</button><button class="btn" id="add">+ Novo lead</button>' : ''}</div></div>
     <div class="card" style="margin-bottom:18px"><div class="filters">
       <div class="field f-wide"><label for="lq">Buscar</label><input id="lq" placeholder="Nome, empresa, @, campanha…" value="${h(f.q)}"></div>
+      <div class="field"><label for="lk">Tipo</label><select id="lk"><option value="">Todos os tipos</option>${Object.entries(LEAD_KINDS).map(([k, v]) => `<option value="${k}" ${f.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label for="lm">Quando chegou</label><input type="month" id="lm" value="${f.month}" title="Mês do primeiro contato"></div>
       <div class="field"><label for="lo">Por onde veio</label><select id="lo"><option value="">Todas as origens</option>${Object.entries(SOURCES).map(([k, v]) => `<option value="${k}" ${f.source === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label for="ln">Rede social</label><select id="ln"><option value="">Todas as redes</option>${networks.map(n => `<option ${f.network === n ? 'selected' : ''}>${h(n)}</option>`).join('')}</select></div>
@@ -1353,12 +1359,12 @@ async function viewLeads(view) {
   const reload = () => viewLeads(view);
   const draw = () => {
     const q = f.q.toLowerCase();
-    const rows = leads.filter(l => (!f.month || leadMonth(l) === f.month) && (!f.status || l.status === f.status) && (!f.source || l.source === f.source)
+    const rows = leads.filter(l => (!f.month || leadMonth(l) === f.month) && (!f.status || l.status === f.status) && (!f.source || l.source === f.source) && (!f.kind || (l.kind || 'mensal') === f.kind)
       && (!f.network || l.network === f.network) && `${l.name} ${l.company} ${l.handle} ${l.segment} ${l.campaign}`.toLowerCase().includes(q));
     const sp = spend.filter(s => (!f.month || s.month === f.month) && (!f.network || s.network === f.network) && (!f.source || s.source === f.source));
     // ----- Resumo do mês: cada número conta pela data em que aconteceu -----
     const sm = f.sumMonth || (f.sumMonth = thisMonth());
-    const base = leads.filter(l => (!f.source || l.source === f.source) && (!f.network || l.network === f.network));
+    const base = leads.filter(l => (!f.source || l.source === f.source) && (!f.kind || (l.kind || 'mensal') === f.kind) && (!f.network || l.network === f.network));
     const baseSp = spend.filter(s => (!f.network || s.network === f.network) && (!f.source || s.source === f.source));
     const inMonth = (d, m) => (d || '').slice(0, 7) === m;
     const funnel = m => {
@@ -1375,14 +1381,14 @@ async function viewLeads(view) {
     const meses = Array.from({ length: 6 }, (_, i) => shiftMonth(sm, i - 5));
     const smode = getPref('vz-leads-sum', 'caixas'); // caixas = só os cards do mês; tabela = últimos 6 meses
     $('#lstats').className = 'card lsum';
-    $('#lstats').innerHTML = `<div class="card-head"><div><h2>Resumo do mês</h2><div class="muted small">Cada número conta pela data em que aconteceu: entrada (1º contato), reunião e fechamento${f.source || f.network ? ' · com os filtros de origem/rede aplicados' : ''}</div></div>
+    $('#lstats').innerHTML = `<div class="card-head"><div><h2>Resumo do mês</h2><div class="muted small">Cada número conta pela data em que aconteceu: entrada (1º contato), reunião e fechamento${f.source || f.network || f.kind ? ' · com os filtros de tipo/origem/rede aplicados' : ''}</div></div>
         <div class="toolbar"><button class="btn secondary sm" id="sm-prev" aria-label="Mês anterior">‹</button><input type="month" id="sm-month" value="${sm}"><button class="btn secondary sm" id="sm-next" aria-label="Próximo mês">›</button>
           <div class="view-switch" role="group" aria-label="Como ver o resumo">${[['caixas', 'Caixas do mês', ICON_VIEW.cartoes], ['tabela', 'Tabela dos últimos 6 meses', ICON_VIEW.lista]].map(([k, l, ic]) =>
             `<button type="button" data-sumview="${k}" title="${l}" aria-label="${l}" aria-pressed="${smode === k}" class="${smode === k ? 'on' : ''}">${ic}</button>`).join('')}</div></div></div>
       ${smode === 'caixas' ? `<div class="stats" style="margin-bottom:0">
         <div class="stat"><div class="k">Leads que entraram</div><div class="v">${n0(cur.entraram.length)}</div><div class="d muted">${n0(cur.pagos)} de tráfego/impulsionamento</div></div>
         <div class="stat"><div class="k">Reuniões agendadas</div><div class="v">${n0(cur.reunioes.length)}</div><div class="d muted">${pc(cur.reunioes.length, cur.entraram.length)} dos leads do mês</div></div>
-        <div class="stat"><div class="k">Contratos fechados</div><div class="v up">${n0(cur.fechados.length)}</div><div class="d muted">${brl(cur.valor)}</div></div>
+        <div class="stat"><div class="k">Contratos fechados</div><div class="v up">${n0(cur.fechados.length)}</div><div class="d muted">${brl(cur.valor)}${cur.fechados.some(isMentoria) ? ` · ${n0(cur.fechados.filter(isMentoria).length)} de mentoria` : ''}</div></div>
         <div class="stat"><div class="k">Perdidos</div><div class="v down">${n0(cur.perdidos.length)}</div><div class="d muted">no mês</div></div>
         <div class="stat"><div class="k">Investido</div><div class="v">${brl(cur.invest)}</div><div class="d muted">Custo/lead: ${cur.entraram.length && cur.invest ? brl(cur.invest / cur.entraram.length) : '—'}</div></div>
       </div>` : `<div class="table-wrap"><table><thead><tr><th>Mês</th><th class="r">Entraram</th><th class="r">Reuniões</th><th class="r">Contratos</th><th class="r">Perdidos</th><th class="r">Valor fechado</th><th class="r">Investido</th></tr></thead><tbody>
@@ -1398,11 +1404,11 @@ async function viewLeads(view) {
     if (vmode === 'quadro') renderBoard($('#ltable'), rows, leads, clients, reload);
     else if (vmode === 'cartoes') renderLeadCards($('#ltable'), rows, leads, clients, reload);
     else $('#ltable').innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Lead</th><th>Segmento</th><th>Rede social</th><th>Origem</th><th>1º contato</th><th>Reunião</th><th>Fechamento</th><th>Status</th></tr></thead><tbody>
-      ${rows.map(l => `<tr class="click" data-id="${l.id}"><td><b>${h(l.name)}</b><div class="muted small">${h(l.company)}</div></td>
+      ${rows.map(l => `<tr class="click" data-id="${l.id}"><td><b>${h(l.name)}</b> ${mentoriaBadge(l)}<div class="muted small">${h(l.company)}</div></td>
         <td>${h(l.segment)}</td><td>${h(l.network)}<div class="muted small">${h(l.handle)}</div></td>
         <td><span class="badge ${SOURCE_BADGE[l.source]}">${SOURCES[l.source] || ''}</span>${l.campaign ? `<div class="muted small">${h(l.campaign)}</div>` : ''}</td>
         <td>${fmtDate(l.first_contact) || '—'}</td><td>${fmtDate(l.meeting_date) || '—'}${l.meeting_time ? `<div class="muted small">às ${h(l.meeting_time)}</div>` : ''}</td><td>${fmtDate(l.closed_date) || '—'}${l.deal_value ? `<div class="muted small">${brl(l.deal_value)}</div>` : ''}</td>
-        <td><span class="badge ${STATUS_BADGE[l.status]}">${STATUS[l.status]}</span>${l.status === 'perdido' && l.lost_reason ? `<div class="muted small">${h(l.lost_reason)}</div>` : ''}${l.converted_client_id ? '<div class="small"><a href="#/clientes/' + l.converted_client_id + '">ver cliente →</a></div>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td><span class="badge ${STATUS_BADGE[l.status]}">${leadStatus(l)}</span>${l.status === 'perdido' && l.lost_reason ? `<div class="muted small">${h(l.lost_reason)}</div>` : ''}${l.converted_client_id ? '<div class="small"><a href="#/clientes/' + l.converted_client_id + '">ver cliente →</a></div>' : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">${leads.length ? 'Nenhum lead com esses filtros.' : 'Nenhum lead cadastrado ainda.'}</div>`;
     $$('#ltable tr[data-id]').forEach(tr => tr.onclick = e => { if (e.target.closest('a')) return; editLead(leads.find(l => l.id == tr.dataset.id), clients, reload); });
 
@@ -1423,7 +1429,7 @@ async function viewLeads(view) {
     $$('[data-sp]', view).forEach(b => b.onclick = () => editSpend(spend.find(s => s.id == b.dataset.sp), clients, networks, reload));
   };
   const bind = (id, k, ev = 'change') => $(id)?.addEventListener(ev, e => { f[k] = e.target.value; draw(); });
-  bind('#lq', 'q', 'input'); bind('#lm', 'month'); bind('#ls', 'status'); bind('#lo', 'source'); bind('#ln', 'network');
+  bind('#lq', 'q', 'input'); bind('#lm', 'month'); bind('#ls', 'status'); bind('#lo', 'source'); bind('#ln', 'network'); bind('#lk', 'kind');
   $('#lclear').onclick = () => { view._lf = null; reload(); };
   $$('[data-view]', view).forEach(b => b.onclick = () => {
     vmode = b.dataset.view; setPref('vz-leads-view', vmode);
@@ -1444,20 +1450,22 @@ function leadCardHtml(l, { showStage = false } = {}) {
     <div class="lc-top"><span class="lc-ini">${h(ini)}</span><b class="lc-name">${h(l.name)}</b>
       <button type="button" class="lc-star ${l.starred ? 'on' : ''}" data-star="${l.id}" title="${l.starred ? 'Tirar prioridade' : 'Marcar como prioridade'}" aria-label="Prioridade">${l.starred ? '★' : '☆'}</button></div>
     ${l.company ? `<div class="muted small lc-sub">${h(l.company)}</div>` : ''}
+    ${isMentoria(l) ? `<div style="margin-top:6px">${mentoriaBadge(l)}</div>` : ''}
     <div class="lc-meta"><span title="Primeiro contato">📅 ${fmtDate(l.first_contact) || fmtDate((l.created_at || '').slice(0, 10)) || '—'}</span>
       <span class="badge ${SOURCE_BADGE[l.source]}">${SOURCES[l.source] || ''}</span></div>
     ${l.network ? `<div class="muted small">${h(l.network)}${l.handle ? ' · ' + h(l.handle) : ''}</div>` : ''}
     ${l.meeting_date && ativo ? `<div class="lc-meet">🗓 Reunião ${fmtDate(l.meeting_date)}${l.meeting_time ? ' às ' + h(l.meeting_time) : ''}</div>` : ''}
-    ${showStage ? `<div style="margin-top:6px"><span class="badge ${STATUS_BADGE[l.status]}">${STATUS[l.status]}</span>${l.status === 'perdido' && l.lost_reason ? ` <span class="muted small">${h(l.lost_reason)}</span>` : ''}</div>` : ''}
+    ${showStage ? `<div style="margin-top:6px"><span class="badge ${STATUS_BADGE[l.status]}">${leadStatus(l)}</span>${l.status === 'perdido' && l.lost_reason ? ` <span class="muted small">${h(l.lost_reason)}</span>` : ''}</div>` : ''}
     <div class="lc-foot">${l.deal_value ? `<span class="muted small">${brl(l.deal_value)}</span>` : '<span></span>'}
       ${late ? `<span class="badge bad">⚠ ${days}d parado</span>` : ativo ? `<span class="muted small">${days === 0 ? 'hoje' : days + 'd na etapa'}</span>` : ''}</div>
-    ${l.status === 'proposta' && can('leads', 'edit') && can('clientes', 'edit') ? `<button type="button" class="btn sm lc-sign" data-sign="${l.id}">✓ Contrato assinado</button>` : ''}
+    ${l.status === 'proposta' && isMentoria(l) && can('leads', 'edit') ? `<button type="button" class="btn sm lc-sign" data-mentoria="${l.id}">✓ Mentoria fechada</button>` : ''}
+    ${l.status === 'proposta' && !isMentoria(l) && can('leads', 'edit') && can('clientes', 'edit') ? `<button type="button" class="btn sm lc-sign" data-sign="${l.id}">✓ Contrato assinado</button>` : ''}
     ${l.converted_client_id ? `<div class="small" style="margin-top:6px"><a href="#/clientes/${l.converted_client_id}">ver cliente →</a></div>` : ''}
   </div>`;
 }
 function wireLeadCards(box, leads, clients, reload) {
   $$('[data-lead]', box).forEach(c => c.onclick = e => {
-    if (e.target.closest('[data-star],[data-sign],a')) return;
+    if (e.target.closest('[data-star],[data-sign],[data-mentoria],a')) return;
     editLead(leads.find(l => l.id == c.dataset.lead), clients, reload);
   });
   $$('[data-star]', box).forEach(b => b.onclick = async e => {
@@ -1466,12 +1474,17 @@ function wireLeadCards(box, leads, clients, reload) {
     const l = leads.find(x => x.id == b.dataset.star);
     try { await api('PUT', `/api/leads/${l.id}/star`, { starred: !l.starred }); l.starred = !l.starred; b.classList.toggle('on', l.starred); b.textContent = l.starred ? '★' : '☆'; } catch (err) { fail(err); }
   });
+  $$('[data-mentoria]', box).forEach(b => b.onclick = e => { e.stopPropagation(); closeMentoria(leads.find(x => x.id == b.dataset.mentoria), reload); });
   $$('[data-sign]', box).forEach(b => b.onclick = async e => {
     e.stopPropagation();
     const l = leads.find(x => x.id == b.dataset.sign);
     if (!await confirmBox(`Contrato de ${l.name} assinado? O lead sai do quadro e vira cliente — depois é só completar os dados na ficha.`, 'Virar cliente')) return;
     try { const r = await api('POST', `/api/leads/${l.id}/convert`, {}); toast('🎉 Novo cliente! Complete os dados da ficha.'); location.hash = `#/clientes/${r.client_id}`; } catch (err) { fail(err); }
   });
+}
+async function closeMentoria(l, done) {
+  if (!await confirmBox(`Mentoria de ${l.name} fechada? O lead sai do quadro e conta como fechamento, mas não vira cliente mensal.`, 'Fechar mentoria')) return;
+  try { await api('POST', `/api/leads/${l.id}/close-mentoria`, {}); toast('🎉 Mentoria fechada!'); done(); } catch (err) { fail(err); }
 }
 function renderBoard(box, rows, leads, clients, reload) {
   const active = rows.filter(l => !['fechado', 'perdido'].includes(l.status));
@@ -1484,7 +1497,7 @@ function renderBoard(box, rows, leads, clients, reload) {
           <div class="bc-bar" style="background:${color}"></div></div>
         <div class="bc-list">${items.map(l => leadCardHtml(l)).join('') || '<div class="bc-empty">Arraste um lead para cá</div>'}</div></div>`;
     }).join('')}</div>
-    <p class="muted small" style="margin:10px 0 0">${can('leads', 'edit') ? 'Arraste os cards entre as etapas (no celular, toque no card e mude a etapa). ' : ''}Na etapa <b>Contrato</b>, clique em <b>✓ Contrato assinado</b> para o lead virar cliente.${hidden ? ` ${hidden} lead(s) que viraram cliente ou foram perdidos não aparecem no quadro — veja na Lista.` : ''}</p>`;
+    <p class="muted small" style="margin:10px 0 0">${can('leads', 'edit') ? 'Arraste os cards entre as etapas (no celular, toque no card e mude a etapa). ' : ''}Na etapa <b>Contrato</b>, clique em <b>✓ Contrato assinado</b> para o lead virar cliente mensal, ou em <b>✓ Mentoria fechada</b> se for mentoria.${hidden ? ` ${hidden} lead(s) fechados ou perdidos não aparecem no quadro — veja na Lista.` : ''}</p>`;
   wireLeadCards(box, leads, clients, reload);
   if (!can('leads', 'edit')) return;
   let dragId = null;
@@ -1525,9 +1538,10 @@ const clientSelect = (clients, val, label) => clients.length ? `<div class="fiel
   ${isAdmin() || state.me.client_scope === 'all' ? '<option value="">Vizion (minha empresa)</option>' : ''}${clients.map(c => `<option value="${c.id}" ${val == c.id ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select></div>` : '';
 
 function editLead(l, clients, reload) {
-  const isNew = !l; l = l || { source: 'trafego', status: 'novo', first_contact: todayStr(), network: 'Instagram' };
+  const isNew = !l; l = l || { kind: 'mensal', source: 'trafego', status: 'novo', first_contact: todayStr(), network: 'Instagram' };
   const edit = can('leads', 'edit');
   const { el, close } = modal(isNew ? 'Novo lead' : l.name, `<form><fieldset style="border:0;padding:0;margin:0" ${edit ? '' : 'disabled'}><div class="grid g3">
+      <div class="field"><label for="f-kind">Tipo</label><select id="f-kind" name="kind">${Object.entries(LEAD_KINDS).map(([k, v]) => `<option value="${k}" ${(l.kind || 'mensal') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       ${field('name', 'Nome *', l.name, 'text', 'required')}
       ${field('company', 'Empresa / marca', l.company)}
       ${field('segment', 'Segmento', l.segment, 'text', 'placeholder="Ex.: estética, restaurante…"')}
@@ -1564,6 +1578,16 @@ function editLead(l, clients, reload) {
   wireNetwork(el);
   const stSel = $('[name=status]', el);
   stSel.addEventListener('change', () => { $('#lost-box', el).style.display = stSel.value === 'perdido' ? '' : 'none'; if (stSel.value === 'perdido') $('[name=lost_reason]', el).focus(); });
+  // mentoria: muda os textos e esconde "Transformar em cliente"
+  const kindSel = $('[name=kind]', el);
+  const syncKind = () => {
+    const m = kindSel.value === 'mentoria';
+    $('option[value=fechado]', stSel).textContent = m ? 'Mentoria fechada' : STATUS.fechado;
+    $('label[for=f-closed_date]', el).textContent = m ? 'Mentoria fechada em' : 'Contrato fechado em';
+    $('label[for=f-deal_value]', el).textContent = m ? 'Valor da mentoria (R$)' : 'Valor do contrato (R$)';
+    if ($('#l-conv', el)) $('#l-conv', el).style.display = m ? 'none' : '';
+  };
+  kindSel.addEventListener('change', syncKind); syncKind();
   // campanha rodada => tráfego pago (impulsionamento também é campanha, então é mantido)
   const srcSel = $('[name=source]', el);
   $('[name=campaign]', el).addEventListener('input', e => {

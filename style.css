@@ -107,6 +107,7 @@ td .row-actions { display: flex; gap: 4px; justify-content: flex-end; flex-wrap:
 .badge.ok { background: var(--ok-soft); color: var(--ok); } .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.bad { background: var(--bad-soft); color: var(--bad); } .badge.neutral { background: var(--surface-2); color: var(--muted); }
 .badge.accent { background: var(--accent-soft); color: var(--accent); }
+.badge.mentoria { background: #6d28d9; color: #fff; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; overflow-x: auto; }
 .tabs a { padding: 10px 14px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; cursor: pointer; }

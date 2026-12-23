@@ -112,7 +112,8 @@ const Backend = (() => {
     let source = LEAD_SOURCES.includes(b.source) ? b.source : 'outro';
     if (v.campaign && !['trafego', 'impulsionamento'].includes(source)) source = 'trafego'; // campanha rodada = tráfego pago
     const mt = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.meeting_time || '') && d('meeting_date') ? b.meeting_time : '';
-    return { ...v, source, status, first_contact: d('first_contact'), meeting_date: d('meeting_date'), meeting_time: mt, closed_date: d('closed_date'), deal_value: num(b.deal_value) };
+    const kind = b.kind === 'mentoria' ? 'mentoria' : 'mensal';
+    return { ...v, kind, source, status, first_contact: d('first_contact'), meeting_date: d('meeting_date'), meeting_time: mt, closed_date: d('closed_date'), deal_value: num(b.deal_value) };
   }
   function spendValues(b) {
     if (!isMonth(b.month)) fail('Informe o mês.');
@@ -597,6 +598,14 @@ const Backend = (() => {
     return { ok: true };
   });
   route('DELETE', '/api/leads/:id', async ({ params }) => { need('leads', 'edit'); await run(sb.from('leads').delete().eq('id', Number(params.id))); return { ok: true }; });
+  // mentoria fechada: conta como fechamento, mas não cria cliente mensal
+  route('POST', '/api/leads/:id/close-mentoria', async ({ params }) => {
+    need('leads', 'edit');
+    const l = await run(sb.from('leads').select('id, kind, closed_date').eq('id', Number(params.id)).single());
+    if (l.kind !== 'mentoria') fail('Este lead não é de mentoria.');
+    await run(sb.from('leads').update({ status: 'fechado', closed_date: l.closed_date || today() }).eq('id', l.id));
+    return { ok: true };
+  });
   route('POST', '/api/leads/:id/convert', async ({ params }) => {
     const cid = await rpc('convert_lead', { p_id: Number(params.id) });
     if (!isAdmin() && Array.isArray(me.client_scope)) me.client_scope = [...me.client_scope, cid];
